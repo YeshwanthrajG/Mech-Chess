@@ -1,0 +1,37 @@
+MECHCHESS MODIFIED BUILD - INSTALLATION NOTES
+
+1. BACK UP your current mechchess folder before replacing anything.
+2. Copy the contents of this folder over your project folder, preserving static/.
+3. Use Python 3.12 in a fresh virtual environment (recommended):
+   py -3.12 -m venv .venv
+   .venv\Scripts\activate
+   python -m pip install --upgrade pip
+   pip install -r requirements.txt
+4. Check config.py:
+   - STOCKFISH_PATH is set to the path supplied in your message. Confirm the EXE exists.
+   - SERIAL_PORT is SIMULATE for vision-only testing. Change it to the actual COM port before physical gantry use.
+5. Run offline vision test first:
+   python test_vision.py "path\to\your\start_position_photo.jpg"
+6. Start server:
+   python server.py
+7. Open the dashboard URL on laptop and /camera URL on phone. Keep phone camera page foregrounded.
+8. Press Check board position, then Start game.
+
+IMPORTANT SAFETY:
+- SIMULATE does not move physical hardware. Do not assume the gantry has moved.
+- Before real movement, set the correct COM port, verify machine origin, magnet polarity,
+  travel limits, emergency stop, and movement directions with the board clear.
+- The new classifier's confidence indicator is a heuristic, not a calibrated probability.
+  Validate with multiple labelled photos before unattended robotic operation.
+- The board detector remains based on the existing Hough-grid method in this build.
+  Perspective/contour/RANSAC replacement is deliberately not enabled until it is tested
+  against your camera images, to avoid destabilising working geometry code.
+
+VALIDATION PERFORMED FOR THIS BUILD:
+- Python syntax compilation passed for all .py files.
+- Existing board locator found the uploaded 1596x1600 sample (score 2.18).
+- New Appearance classifier learned all six parity/category classes from that photo.
+- The same sample was classified as exactly 16 white pieces, 16 black pieces,
+  32 empty squares, with zero uncertain squares.
+- A complete FastAPI/Stockfish/Arduino run was not performed in this environment;
+  it must be verified on your Windows machine with its installed dependencies and devices.

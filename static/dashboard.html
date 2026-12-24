@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MechChess</title>
+<style>
+  :root{--bg:#10151c;--card:#1a222d;--line:#2a3646;--txt:#e8eef6;--mut:#8b9bb0;--ok:#2fbf71;--work:#f0b429;--bad:#e5534b;--wait:#4c9aff}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,Segoe UI,Arial,sans-serif;padding:18px}
+  h1{font-size:20px;margin:0 0 12px} .bar{display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+  button{background:#2b6cb0;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
+  button.alt{background:#374357} input{background:#0f141b;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px} button:disabled{opacity:.45;cursor:not-allowed}
+  .row{display:grid;grid-template-columns:repeat(3,1fr);gap:14px} .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:120px}
+  .card h2{margin:0 0 8px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+  .badge{display:inline-block;padding:4px 12px;border-radius:20px;font-weight:600;font-size:15px;color:#08111b;background:var(--mut)}
+  .ok{background:var(--ok)}.work{background:var(--work)}.bad{background:var(--bad);color:#fff}.wait{background:var(--wait)}
+  .detail{margin-top:10px;color:var(--mut);word-break:break-word}
+  .frames{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+  .frame{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center}
+  .frame h2{margin:0 0 8px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+  .frame img{width:100%;max-width:480px;aspect-ratio:1;object-fit:contain;background:#0b0f14;border-radius:8px}
+  .empty{display:flex;align-items:center;justify-content:center;width:100%;max-width:480px;aspect-ratio:1;margin:auto;background:#0b0f14;border-radius:8px;color:var(--mut)}
+  .diff{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .diff .t{font-size:18px;font-weight:600} .diff .f{margin-top:6px;color:var(--mut);font-family:Consolas,monospace;font-size:13px;word-break:break-all}
+  @media(max-width:900px){.row,.frames{grid-template-columns:1fr}}
+</style></head><body>
+<h1>♞ MechChess</h1>
+<div class="bar">
+  <button id="bStart" class="alt">Start game</button>
+  <button id="bMoved">I moved</button>
+  <button id="bRetry" class="alt">Retry</button>
+</div>
+<div class="row">
+  <div class="card"><h2>System</h2><span id="sysB" class="badge">…</span><div id="sysD" class="detail"></div></div>
+  <div class="card"><h2>Mobile camera</h2><span id="mobB" class="badge">…</span><div id="mobD" class="detail"></div></div>
+  <div class="card"><h2>Hardware</h2><span id="hwB" class="badge">…</span><div id="hwD" class="detail"></div>
+    <details style="margin-top:10px"><summary style="cursor:pointer;color:var(--mut)">Hardware setup</summary>
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <input id="hx" type="number" placeholder="X mm" style="width:80px"><input id="hy" type="number" placeholder="Y mm" style="width:80px">
+        <button class="alt" id="hGo">Go to X,Y</button>
+      </div>
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
+        <button class="alt" id="hOrigin">Set origin here</button><button class="alt" id="hBack">Return to origin</button>
+        <button class="alt" id="hOn">Servo on</button><button class="alt" id="hOff">Servo off</button>
+      </div></details></div>
+</div>
+<div class="frames">
+  <div class="frame"><h2>Previous valid frame</h2><div id="prevBox" class="empty">none yet</div></div>
+  <div class="frame"><h2>Current valid frame</h2><div id="currBox" class="empty">none yet</div></div>
+</div>
+<div class="diff"><div id="text" class="t">—</div><div id="fen" class="f"></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const cls=s=>{s=s.toLowerCase();
+  if(/fail|not connected|error/.test(s))return'bad';
+  if(/waiting for input/.test(s))return'wait';
+  if(/process|moving|capturing|connecting|retry/.test(s))return'work';
+  return'ok';};
+function badge(el,st){el.textContent=st.state;el.className='badge '+cls(st.state);}
+function frame(boxId,b64){const box=$(boxId);
+  if(!b64){box.className='empty';box.textContent='none yet';return;}
+  box.className='';box.innerHTML='<img alt="board" src="data:image/jpeg;base64,'+b64+'">';}
+function render(m){
+  badge($('sysB'),m.status.system);$('sysD').textContent=m.status.system.detail;
+  badge($('mobB'),m.status.mobile);$('mobD').textContent=m.status.mobile.detail;
+  badge($('hwB'),m.status.hardware);$('hwD').textContent=m.status.hardware.detail;
+  frame('prevBox',m.prev);frame('currBox',m.curr);
+  $('text').textContent=m.text;$('fen').textContent=m.fen?('FEN: '+m.fen):'';
+  for(const id of ['bStart','bMoved','bRetry'])$(id).disabled=m.busy;
+}
+let ws;
+function connect(){
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/dash');
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='state')render(m);};
+  ws.onclose=()=>setTimeout(connect,1500);
+}
+const send=c=>ws&&ws.readyState===1&&ws.send(JSON.stringify({cmd:c}));
+$('bStart').onclick=()=>send('start');$('bMoved').onclick=()=>send('moved');$('bRetry').onclick=()=>send('retry');
+const hw=(o)=>ws&&ws.readyState===1&&ws.send(JSON.stringify(Object.assign({cmd:'hw'},o)));
+$('hGo').onclick=()=>hw({do:'goto',x:$('hx').value,y:$('hy').value});$('hOrigin').onclick=()=>hw({do:'origin'});
+$('hBack').onclick=()=>hw({do:'go_origin'});$('hOn').onclick=()=>hw({do:'servo_on'});$('hOff').onclick=()=>hw({do:'servo_off'});
+connect();
+</script></body></html>

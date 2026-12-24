@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MechChess camera</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#fff;font:16px system-ui,Arial,sans-serif;overflow:hidden}
+  video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+  #guide{position:fixed;border:4px solid #2fe36f;border-radius:6px;box-shadow:0 0 0 9999px rgba(0,0,0,.35);pointer-events:none}
+  #guide span{position:absolute;left:0;right:0;top:-34px;text-align:center;font-size:14px;color:#2fe36f;text-shadow:0 0 4px #000}
+  #top{position:fixed;left:0;right:0;top:0;padding:10px 14px;background:rgba(0,0,0,.6);font-size:15px}
+  #top b{color:#2fe36f} #bot{position:fixed;left:0;right:0;bottom:0;padding:12px;background:rgba(0,0,0,.6);text-align:center}
+  button{background:#2b6cb0;color:#fff;border:0;border-radius:10px;padding:12px 20px;font-size:16px}
+  #msg{margin:0 0 10px;min-height:20px;font-size:15px}
+  #hint{font-size:12px;color:#ddd;margin-top:5px}
+</style></head><body>
+<video id="v" playsinline muted autoplay></video>
+<div id="guide"><span>Board edges touch the green box</span></div>
+<div id="top">Status: <b id="st">starting…</b></div>
+<div id="bot"><p id="msg"></p><button id="chk">Check board position</button><div id="hint">Keep the camera page open and the board fully inside the green guide.</div></div>
+<canvas id="c" style="display:none"></canvas>
+<script>
+const $=id=>document.getElementById(id), v=$('v'), g=$('guide'), c=$('c');
+const status=t=>$('st').textContent=t;
+const GROW=1.10;
+let ws=null, reconnectTimer=null, reconnectDelay=1000, captureBusy=false, stream=null;
+function layout(){const W=innerWidth,H=innerHeight,s=Math.min(W,H)*0.80;
+  Object.assign(g.style,{left:(W-s)/2+'px',top:(H-s)/2+'px',width:s+'px',height:s+'px'});}
+addEventListener('resize',layout);layout();
+
+async function startCamera(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    v.srcObject=stream; await v.play();
+    try{if('wakeLock' in navigator) await navigator.wakeLock.request('screen');}catch(e){}
+    status('camera ready'); return true;
+  }catch(e){status('camera blocked: '+e.name+' (allow camera access and reload)');return false;}
+}
+function waitForVideo(timeoutMs=5000){
+  return new Promise((resolve,reject)=>{
+    if(v.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA && v.videoWidth>0){resolve();return;}
+    const timer=setTimeout(()=>{cleanup();reject(new Error('Camera frame is not ready'));},timeoutMs);
+    const ready=()=>{if(v.videoWidth>0){cleanup();resolve();}};
+    const cleanup=()=>{clearTimeout(timer);v.removeEventListener('loadeddata',ready);v.removeEventListener('canplay',ready);};
+    v.addEventListener('loadeddata',ready);v.addEventListener('canplay',ready);
+  });
+}
+async function takePhoto(){
+  await waitForVideo();
+  const vw=v.videoWidth,vh=v.videoHeight,W=innerWidth,H=innerHeight;
+  if(!vw||!vh) throw new Error('Camera returned zero-sized frame');
+  const k=Math.max(W/vw,H/vh),ox=(W-vw*k)/2,oy=(H-vh*k)/2;
+  const r=g.getBoundingClientRect(),cs=r.width*GROW,cx=r.left+r.width/2,cy=r.top+r.height/2;
+  let sw=cs/k,sx=(cx-cs/2-ox)/k,sy=(cy-cs/2-oy)/k;
+  sw=Math.min(sw,vw,vh);sx=Math.max(0,Math.min(sx,vw-sw));sy=Math.max(0,Math.min(sy,vh-sw));
+  const n=Math.min(1400,Math.round(sw));
+  if(n<320) throw new Error('Board crop is too small; move the phone closer');
+  c.width=c.height=n;
+  const ctx=c.getContext('2d',{alpha:false});
+  ctx.drawImage(v,sx,sy,sw,sw,0,0,n,n);
+  const blob=await new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(new Error('JPEG encoding failed')),'image/jpeg',0.92));
+  if(blob.size<1000) throw new Error('Captured JPEG is empty or too small');
+  return blob;
+}
+function connect(){
+  if(ws && (ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING)) return;
+  const scheme=location.protocol==='https:'?'wss://':'ws://';
+  ws=new WebSocket(scheme+location.host+'/ws/phone');
+  ws.binaryType='arraybuffer';
+  ws.onopen=()=>{reconnectDelay=1000;status('connected – waiting');};
+  ws.onerror=()=>status('connection error – checking network');
+  ws.onclose=()=>{status('disconnected – reconnecting…');clearTimeout(reconnectTimer);reconnectTimer=setTimeout(connect,reconnectDelay);reconnectDelay=Math.min(reconnectDelay*1.7,10000);};
+  ws.onmessage=async e=>{
+    let m;try{m=JSON.parse(e.data);}catch(err){return;}
+    if(m.cmd==='snap'){
+      if(captureBusy||ws.readyState!==WebSocket.OPEN) return;
+      captureBusy=true;
+      try{status('capturing frame…');const b=await takePhoto();if(ws.readyState!==WebSocket.OPEN)throw new Error('Connection closed before photo could be sent');ws.send(b);status('frame sent ✓');}
+      catch(err){status('capture failed: '+err.message);}
+      finally{captureBusy=false;}
+    }else if(m.type==='check_result'){
+      $('msg').textContent=m.text;$('msg').style.color=m.ok?'#2fe36f':'#ffb347';
+    }
+  };
+}
+$('chk').onclick=()=>{$('msg').textContent='Checking…';$('msg').style.color='#fff';if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'check'}));else $('msg').textContent='Phone is not connected to the laptop yet.';};
+addEventListener('pagehide',()=>{if(stream)stream.getTracks().forEach(t=>t.stop());if(ws)ws.close();});
+startCamera().then(ok=>{if(ok)connect();});
+</script></body></html>
